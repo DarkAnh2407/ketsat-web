@@ -1,0 +1,1080 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<!-- viewport: bao trình duyệt điện thoại hiển thị đúng kích thước, không thu nhỏ trang -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f4f6fa">
+<title>Két sắt 01</title>
+
+<!-- Thư viện mqtt.js (bản chạy trên trình duyệt). Chỉ dùng khi DEMO = false. -->
+<script src="https://unpkg.com/mqtt@5/dist/mqtt.min.js"></script>
+
+<style>
+/* =====================================================================
+   PHẦN 1: GIAO DIỆN (CSS)
+   CSS quyết định màu sắc, kích thước, bố cục. HTML chỉ là "khung xương".
+   ===================================================================== */
+
+/* Biến màu dùng chung: đổi ở đây là đổi cả trang */
+:root {
+  --bg: #f4f6fa;
+  --card: #ffffff;
+  --text: #111827;
+  --muted: #6b7280;
+  --line: #e5e7eb;
+  --blue: #2563eb;   --blue-bg: #eaf1ff;
+  --green: #15803d;  --green-bg: #e8f7ee;
+  --orange: #c2410c; --orange-bg: #fff1e6;
+  --red: #dc2626;    --red-bg: #fdecec;
+  --gray-bg: #eef0f3;
+  --radius: 16px;
+  --shadow: 0 1px 2px rgba(16,24,40,.06), 0 4px 16px rgba(16,24,40,.06);
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }   /* thuộc tính hidden luôn thắng các luật display khác */
+html, body { margin: 0; }
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 16px;
+  -webkit-tap-highlight-color: transparent;
+}
+button { font: inherit; color: inherit; cursor: pointer; border: none; background: none; }
+button:disabled { cursor: not-allowed; opacity: .45; }
+
+/* ---------- Thanh trên cùng ---------- */
+.topbar {
+  position: sticky; top: 0; z-index: 20;
+  background: rgba(244,246,250,.92);
+  backdrop-filter: blur(8px);
+  padding: 12px max(16px, calc((100% - 1100px) / 2 + 16px)) 8px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.topbar h1 { font-size: 20px; margin: 0; letter-spacing: -.01em; }
+.pills { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12.5px; font-weight: 600;
+  padding: 5px 10px; border-radius: 999px;
+  background: var(--card); box-shadow: var(--shadow);
+}
+.dot { width: 8px; height: 8px; border-radius: 50%; background: #9ca3af; flex: none; }
+.dot.ok { background: #22c55e; }
+.dot.warn { background: #f59e0b; animation: blink 1s infinite; }
+.dot.bad { background: var(--red); }
+@keyframes blink { 50% { opacity: .3; } }
+
+/* ---------- Băng thông báo (báo động, mất kết nối...) ---------- */
+.banners { padding: 0 16px; display: grid; gap: 8px; max-width: 1100px; margin: 0 auto; }
+.banner {
+  border-radius: 12px; padding: 12px 14px; font-size: 14.5px;
+  display: flex; align-items: center; gap: 10px;
+}
+.banner b { display: block; }
+.banner.alarm { background: var(--red); color: #fff; animation: pulse 1.2s infinite; }
+.banner.alarm .btn { background: #fff; color: var(--red); margin-left: auto; flex: none; }
+.banner.warn { background: #fff7db; color: #8a5a00; }
+.banner.off { background: var(--gray-bg); color: #374151; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 6px rgba(220,38,38,.18); } }
+
+/* ---------- Bố cục chính ---------- */
+main { padding: 12px 16px 96px; display: grid; gap: 16px; max-width: 1100px; margin: 0 auto; }
+.panel { display: grid; gap: 16px; align-content: start; }
+.card { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; }
+.card h2 { font-size: 15px; margin: 0 0 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.card > .row { margin-bottom: 12px; }
+.row h2 { margin: 0; }
+
+
+/* Máy tính (màn rộng >= 900px): hiện cùng lúc, chia 2 cột, ẩn thanh tab dưới */
+@media (min-width: 900px) {
+  main { grid-template-columns: 1fr 1fr; padding-bottom: 32px; }
+  .panel[hidden] { display: grid !important; }
+  #tab-history { grid-row: span 2; }
+  .tabbar { display: none !important; }
+  #recentCard { display: none; }   /* Máy tính đã thấy cả bảng lịch sử bên phải */
+  .history-card { position: sticky; top: 64px; max-height: calc(100vh - 80px); display: flex; flex-direction: column; }
+  .history-card .log-list { overflow-y: auto; }
+}
+
+/* ---------- Thẻ trạng thái lớn ---------- */
+.status {
+  border-radius: 20px; padding: 22px 18px;
+  display: flex; align-items: center; gap: 16px;
+  transition: background .3s, color .3s;
+}
+.status .icon { width: 64px; height: 64px; border-radius: 18px; display: grid; place-items: center; flex: none; background: rgba(255,255,255,.7); }
+.status .icon svg { width: 36px; height: 36px; }
+.status .title { font-size: 26px; font-weight: 800; letter-spacing: -.01em; }
+.status .sub { font-size: 14.5px; margin-top: 2px; opacity: .85; }
+.status .meta { font-size: 12.5px; margin-top: 6px; opacity: .7; }
+.status.locked   { background: var(--blue-bg);   color: var(--blue); }
+.status.unlocked { background: var(--green-bg);  color: var(--green); }
+.status.lockout  { background: var(--orange-bg); color: var(--orange); }
+.status.alarm    { background: var(--red);       color: #fff; animation: pulse 1.2s infinite; }
+.status.alarm .icon { background: rgba(255,255,255,.2); }
+.status.unknown  { background: var(--gray-bg);   color: var(--muted); }
+.status.stale    { filter: grayscale(1); opacity: .75; }
+
+/* ---------- Nút ---------- */
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+.btn {
+  border-radius: 14px; padding: 14px 16px; font-weight: 700; font-size: 16px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 52px;   /* nút đủ to để bấm bằng ngón tay */
+  transition: transform .08s, filter .15s;
+}
+.btn:active:not(:disabled) { transform: scale(.97); }
+.btn.primary { background: var(--blue); color: #fff; }
+.btn.secondary { background: var(--gray-bg); }
+.btn.danger { background: var(--red); color: #fff; }
+.btn.small { min-height: 36px; padding: 6px 12px; font-size: 14px; border-radius: 10px; }
+.btn.ghost { background: transparent; color: var(--blue); }
+.hint { font-size: 13px; color: var(--muted); margin: 10px 2px 0; }
+
+/* ---------- Lịch sử ---------- */
+.chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 8px; scrollbar-width: none; }
+.chip {
+  flex: none; padding: 7px 12px; border-radius: 999px; font-size: 13.5px; font-weight: 600;
+  background: var(--gray-bg); color: #374151;
+}
+.chip.on { background: var(--text); color: #fff; }
+.log-list { display: grid; }
+.log-day { font-size: 12.5px; font-weight: 700; color: var(--muted); padding: 12px 2px 4px; }
+.log-item { display: flex; align-items: center; gap: 10px; padding: 10px 2px; border-top: 1px solid var(--line); }
+.log-day + .log-item { border-top: none; }
+.log-badge { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; flex: none; font-size: 15px; }
+.k-unlock .log-badge { background: var(--green-bg); }
+.k-lock   .log-badge { background: var(--blue-bg); }
+.k-wrong  .log-badge { background: var(--orange-bg); }
+.k-alarm  .log-badge { background: var(--red-bg); }
+.k-card   .log-badge { background: #f3e8ff; }
+.k-info   .log-badge { background: var(--gray-bg); }
+.log-text { flex: 1; font-size: 14.5px; word-break: break-word; }
+.log-time { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.empty { text-align: center; color: var(--muted); padding: 24px 8px; font-size: 14px; }
+.new-flash { animation: flash 1.5s; }
+@keyframes flash { from { background: #fff7db; } to { background: transparent; } }
+
+/* ---------- Quản lý thẻ ---------- */
+.card-item { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+.card-item:first-child { border-top: none; }
+.uid { font-family: ui-monospace, Consolas, monospace; font-size: 14px; flex: 1; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: 14px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; text-align: right; word-break: break-all; }
+
+/* ---------- Bảng giả lập (chỉ ở chế độ DEMO) ---------- */
+.demo { border: 2px dashed #f59e0b; background: #fffbeb; }
+.demo h2 { color: #92400e; }
+.demo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.demo-grid .btn { font-size: 13.5px; min-height: 44px; background: #fff; border: 1px solid #fcd34d; font-weight: 600; }
+
+/* ---------- Thanh tab dưới (điện thoại) ---------- */
+.tabbar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  background: rgba(255,255,255,.96); backdrop-filter: blur(8px);
+  border-top: 1px solid var(--line);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.tabbar button { padding: 10px 4px 12px; font-size: 12.5px; font-weight: 600; color: var(--muted); display: grid; justify-items: center; gap: 3px; }
+.tabbar button span { font-size: 20px; line-height: 1; }
+.tabbar button.on { color: var(--blue); }
+
+/* ---------- Hộp thoại (modal) ---------- */
+.overlay {
+  position: fixed; inset: 0; z-index: 50;
+  background: rgba(17,24,39,.45);
+  display: flex; align-items: flex-end; justify-content: center;
+  animation: fade .15s;
+}
+@keyframes fade { from { opacity: 0; } }
+.sheet {
+  background: var(--card); width: 100%; max-width: 420px;
+  border-radius: 22px 22px 0 0; padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
+  animation: up .2s ease-out;
+}
+@keyframes up { from { transform: translateY(40px); opacity: .5; } }
+@media (min-width: 600px) { .overlay { align-items: center; } .sheet { border-radius: 22px; } }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; }
+.sheet-head h3 { margin: 0; font-size: 19px; }
+.close-x { width: 36px; height: 36px; border-radius: 50%; background: var(--gray-bg); font-size: 18px; }
+.sheet-desc { color: var(--muted); font-size: 14.5px; margin: 6px 0 0; }
+
+/* Ô hiển thị chấm PIN */
+.step-label { text-align: center; font-weight: 700; margin-top: 16px; }
+.pin-dots { display: flex; justify-content: center; gap: 12px; margin: 14px 0 6px; height: 18px; }
+.pin-dots i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #c7cdd6; }
+.pin-dots i.on { background: var(--text); border-color: var(--text); }
+.pin-dots.shake { animation: shake .35s; }
+@keyframes shake { 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
+.pin-msg { text-align: center; min-height: 22px; font-size: 14px; font-weight: 600; }
+.pin-msg.err { color: var(--red); }
+.pin-msg.info { color: var(--muted); }
+
+/* Bàn phím số 3x4 */
+.pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; }
+.pad button {
+  height: 60px; border-radius: 16px; background: var(--gray-bg);
+  font-size: 24px; font-weight: 600;
+}
+.pad button:active:not(:disabled) { background: #dfe3e9; }
+.pad .ok-key { background: var(--blue); color: #fff; font-size: 20px; }
+
+/* Màn hình chờ / kết quả trong hộp thoại */
+.result { text-align: center; padding: 22px 6px 6px; }
+.result .big { font-size: 52px; line-height: 1; }
+.result h4 { font-size: 19px; margin: 12px 0 4px; }
+.result p { color: var(--muted); margin: 0 0 16px; font-size: 14.5px; }
+.spinner { width: 46px; height: 46px; border-radius: 50%; margin: 0 auto; border: 4px solid var(--gray-bg); border-top-color: var(--blue); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.countdown { font-size: 34px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--blue); }
+
+/* ---------- Thông báo nhỏ (toast) ---------- */
+.toasts { position: fixed; left: 50%; transform: translateX(-50%); bottom: 84px; z-index: 60; display: grid; gap: 8px; width: min(92vw, 380px); }
+.toast { background: #111827; color: #fff; padding: 12px 14px; border-radius: 12px; font-size: 14.5px; box-shadow: var(--shadow); animation: up .2s; }
+.toast.ok { background: var(--green); }
+.toast.err { background: var(--red); }
+@media (min-width: 900px) { .toasts { bottom: 24px; } }
+</style>
+</head>
+
+<body>
+<!-- =====================================================================
+     PHẦN 2: KHUNG TRANG (HTML)
+     Các phần tử có id="..." để JavaScript tìm đến và cập nhật nội dung.
+     ===================================================================== -->
+
+<header class="topbar">
+  <h1 id="title">Két sắt</h1>
+  <div class="pills">
+    <!-- Đèn 1: web có nối được tới broker HiveMQ không -->
+    <span class="pill" title="Kết nối giữa web và broker HiveMQ"><i class="dot" id="dotBroker"></i><span id="txtBroker">Broker</span></span>
+    <!-- Đèn 2: ESP32 trong két có đang online không (topic online / LWT) -->
+    <span class="pill" title="ESP32 trong két online hay offline"><i class="dot" id="dotSafe"></i><span id="txtSafe">Két</span></span>
+  </div>
+</header>
+
+<div class="banners" id="banners"></div>
+
+<main>
+  <!-- ===== Tab 1: Trang chính ===== -->
+  <section class="panel" id="tab-home">
+    <div class="card">
+      <div class="status unknown" id="statusBox">
+        <div class="icon" id="statusIcon"></div>
+        <div>
+          <div class="title" id="statusTitle">Đang tải…</div>
+          <div class="sub" id="statusSub"></div>
+          <div class="meta" id="statusMeta"></div>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn primary" id="btnUnlock">Mở khoá</button>
+        <button class="btn secondary" id="btnLock">Khoá</button>
+      </div>
+      <p class="hint" id="actionHint"></p>
+    </div>
+
+    <div class="card" id="recentCard">
+      <div class="row"><h2>Gần đây</h2><button class="btn small ghost" data-goto="history">Xem tất cả</button></div>
+      <div class="log-list" id="recentList"></div>
+    </div>
+  </section>
+
+  <!-- ===== Tab 2: Lịch sử ===== -->
+  <section class="panel" id="tab-history" hidden>
+    <div class="card history-card">
+      <div class="row"><h2>Lịch sử</h2><button class="btn small secondary" id="btnRefresh">↻ Tải lại</button></div>
+      <div class="chips" id="chips"></div>
+      <div class="log-list" id="logList"></div>
+    </div>
+  </section>
+
+  <!-- ===== Tab 3: Quản lý ===== -->
+  <section class="panel" id="tab-manage" hidden>
+    <div class="card">
+      <div class="row"><h2>Thẻ RFID <span id="cardCount"></span></h2><button class="btn small primary" id="btnAddCard">+ Thêm thẻ</button></div>
+      <div id="cardList"></div>
+    </div>
+    <div class="card">
+      <h2>Bảo mật</h2>
+      <button class="btn secondary" id="btnChangePin" style="width:100%">Đổi mã PIN</button>
+      <p class="hint">PIN dùng chung cho keypad tại két và cho web.</p>
+    </div>
+    <div class="card">
+      <h2>Kết nối</h2>
+      <dl class="kv" id="connInfo"></dl>
+    </div>
+    <div class="card demo" id="demoPanel" hidden>
+      <h2>Bảng giả lập két (DEMO)</h2>
+      <p class="hint" style="margin-top:-6px">Không có ESP32 thật. Các nút này đóng vai người đứng tại két. PIN giả lập: <b>1234</b>.</p>
+      <div class="demo-grid" style="margin-top:10px">
+        <button class="btn" data-demo="localUnlock">Quẹt thẻ + PIN đúng</button>
+        <button class="btn" data-demo="localWrong">Nhập sai PIN tại két</button>
+        <button class="btn" data-demo="shake">Rung két (báo động)</button>
+        <button class="btn" data-demo="scanNew">Quẹt thẻ mới</button>
+        <button class="btn" data-demo="power" id="demoPower">Rút điện két</button>
+        <button class="btn" data-demo="broker">Ngắt mạng web</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<nav class="tabbar" id="tabbar">
+  <button data-tab="home" class="on"><span>🏠</span>Trang chính</button>
+  <button data-tab="history"><span>🕘</span>Lịch sử</button>
+  <button data-tab="manage"><span>⚙️</span>Quản lý</button>
+</nav>
+
+<div class="toasts" id="toasts"></div>
+
+<script>
+/* =====================================================================
+   PHẦN 3: CHƯƠNG TRÌNH (JavaScript)
+   Đọc từ trên xuống: 3.1 cấu hình -> 3.2 trạng thái -> 3.3 kết nối MQTT
+   -> 3.4 gửi lệnh & chờ ack -> 3.5 vẽ giao diện -> 3.6 hộp thoại
+   -> 3.7 gắn sự kiện nút -> 3.8 két giả lập (DEMO).
+   ===================================================================== */
+
+// ---------------------------------------------------------------------
+// 3.1 CẤU HÌNH - chỉ cần sửa ở đây
+// ---------------------------------------------------------------------
+// ⚠️ Mật khẩu ghi cứng ở đây ai mở "View source" (Ctrl+U) cũng đọc được.
+//    Hãy dùng TÀI KHOẢN RIÊNG cho web (khác tài khoản của ESP32) trên HiveMQ.
+const CONFIG = {
+  DEMO: true,                          // true = chạy với két giả lập, false = nối HiveMQ thật
+  HOST: 'xxxxxxxx.s1.eu.hivemq.cloud', // Cluster URL của bạn
+  PORT: 8884,                          // Cổng WebSocket có TLS của HiveMQ Cloud
+  USER: 'web_ketsat',
+  PASS: 'doi_mat_khau_nay',
+  DEVICE_ID: '01',                     // Phải trùng DEVICE_ID trong secrets.h
+  ACK_TIMEOUT_MS: 10000,               // Quá 10s không có ack -> báo két không phản hồi
+  ADD_CARD_EXTRA_MS: 17000,            // add_card: sau ack đầu, chờ thêm để quẹt thẻ
+  MAX_WRONG: 5,
+};
+const T = 'ketsat/' + CONFIG.DEVICE_ID + '/';   // Tiền tố topic, vd "ketsat/01/"
+
+// ---------------------------------------------------------------------
+// 3.2 TRẠNG THÁI - mọi thứ web đang biết, gom vào 1 object
+//     Nguyên tắc: nhận tin -> sửa S -> gọi render() vẽ lại.
+// ---------------------------------------------------------------------
+const S = {
+  broker: 'connecting',   // connecting | connected | disconnected | autherror
+  online: null,           // null = chưa biết, true/false theo topic online
+  status: null,           // JSON của topic status
+  statusAt: 0,            // Lúc web NHẬN status (dùng để đếm ngược lockout)
+  cards: [],
+  logs: [],               // Mới nhất ở đầu mảng
+  filter: 'all',
+  historyLoading: false,
+  netOnline: navigator.onLine,
+  busy: {},               // Nút nào đang chờ ack, vd busy.lock = true
+};
+let client = null;                 // Đối tượng kết nối MQTT (thật hoặc giả)
+const pending = new Map();         // Các lệnh đang chờ ack: id -> {resolve, reject, timer...}
+
+// ---------------------------------------------------------------------
+// 3.3 KẾT NỐI MQTT
+// ---------------------------------------------------------------------
+function connect() {
+  if (CONFIG.DEMO) {
+    client = createFakeClient();   // Két giả lập ở mục 3.8, có "giao diện" giống hệt mqtt.js
+  } else {
+    client = mqtt.connect('wss://' + CONFIG.HOST + ':' + CONFIG.PORT + '/mqtt', {
+      username: CONFIG.USER,
+      password: CONFIG.PASS,
+      clientId: 'web-' + Math.random().toString(16).slice(2, 10),  // Mỗi tab 1 id khác nhau
+      clean: true,
+      reconnectPeriod: 4000,     // Mất kết nối thì 4s thử lại 1 lần
+      connectTimeout: 10000,
+    });
+  }
+
+  client.on('connect', () => {
+    S.broker = 'connected';
+    // "#" = mọi topic con: status, cards, online, log, history, ack (và cả cmd do chính web gửi)
+    client.subscribe(T + '#', { qos: 0 });
+    render();
+    loadHistory();               // Mỗi lần (kết nối lại) đều xin lịch sử mới
+  });
+  client.on('reconnect', () => { if (S.broker !== 'autherror') { S.broker = 'connecting'; render(); } });
+  client.on('close', () => { if (S.broker === 'connected') { S.broker = 'disconnected'; render(); } });
+  client.on('offline', () => { S.broker = 'disconnected'; render(); });
+  client.on('error', (err) => {
+    console.warn('MQTT lỗi:', err);
+    // Mã 4 = sai user/pass, 5 = không được phép (chuẩn MQTT 3.1.1) -> thử lại cũng vô ích
+    if (err && (err.code === 4 || err.code === 5 || /auth|password|username/i.test(err.message))) {
+      S.broker = 'autherror';
+      client.end();
+      render();
+    }
+  });
+  client.on('message', onMessage);
+}
+
+// Mỗi tin nhắn đến đều đi qua hàm này
+function onMessage(topic, payload) {
+  const sub = topic.slice(T.length);   // "ketsat/01/status" -> "status"
+  const text = payload.toString();     // mqtt.js trả về dạng bytes, đổi sang chuỗi
+  if (sub === 'cmd') return;           // Lệnh do chính web gửi, bỏ qua
+
+  if (sub === 'online') {              // Chuỗi thường, không phải JSON
+    S.online = (text === 'online');
+    return render();
+  }
+
+  let data;
+  try { data = JSON.parse(text); }
+  catch (e) { console.warn('Tin không phải JSON ở', topic, text); return; }
+
+  switch (sub) {
+    case 'status':
+      S.status = data; S.statusAt = Date.now();
+      if (data.alarm) alertUser();
+      break;
+    case 'cards':
+      S.cards = Array.isArray(data.cards) ? data.cards : [];
+      break;
+    case 'log':                        // 1 sự kiện mới -> chèn lên đầu
+      S.logs.unshift({ t: data.t, m: String(data.m || ''), fresh: true });
+      S.logs.length = Math.min(S.logs.length, 200);
+      break;
+    case 'history': {                  // Toàn bộ lịch sử (cũ -> mới), đảo lại cho mới lên đầu
+      const items = Array.isArray(data.items) ? data.items : [];
+      S.logs = items.map(x => ({ t: x.t, m: String(x.m || '') })).reverse();
+      S.historyLoading = false;
+      finishPending(data.id, { ok: true, done: true, msg: 'OK' });  // get_log không có ack
+      break;
+    }
+    case 'ack':
+      handleAck(data);
+      break;
+  }
+  render();
+}
+
+// ---------------------------------------------------------------------
+// 3.4 GỬI LỆNH VÀ CHỜ ACK
+//     sendCommand trả về Promise ("lời hứa"): sau này sẽ có kết quả,
+//     hoặc là ack (resolve) hoặc là hết giờ (reject).
+// ---------------------------------------------------------------------
+function sendCommand(cmd, extra = {}, onProgress) {
+  return new Promise((resolve, reject) => {
+    if (S.broker !== 'connected') return reject(Object.assign(new Error('Web chưa kết nối tới broker'), { code: 'nobroker' }));
+    const id = Math.random().toString(36).slice(2, 10);       // id ngẫu nhiên, mỗi lệnh 1 cái
+    const msg = Object.assign({ id, ts: Math.floor(Date.now() / 1000), cmd }, extra);
+    const p = { cmd, resolve, reject, onProgress, timer: null };
+    p.timer = setTimeout(() => timeoutPending(id), CONFIG.ACK_TIMEOUT_MS);
+    pending.set(id, p);
+    // retain: false là BẮT BUỘC, nếu không broker sẽ phát lại lệnh mỗi khi ESP32 kết nối
+    client.publish(T + 'cmd', JSON.stringify(msg), { qos: 0, retain: false });
+  });
+}
+
+function handleAck(ack) {
+  const p = pending.get(ack.id);
+  if (!p) return;                       // ack của tab khác / lệnh đã hết giờ
+  if (ack.done === false) {             // add_card: "đã nhận, hãy quẹt thẻ"
+    clearTimeout(p.timer);
+    p.timer = setTimeout(() => timeoutPending(ack.id), CONFIG.ADD_CARD_EXTRA_MS);
+    if (p.onProgress) p.onProgress(ack);
+    return;
+  }
+  finishPending(ack.id, ack);
+}
+function finishPending(id, ack) {
+  const p = pending.get(id);
+  if (!p) return;
+  clearTimeout(p.timer);
+  pending.delete(id);
+  p.resolve(ack);
+}
+function timeoutPending(id) {
+  const p = pending.get(id);
+  if (!p) return;
+  pending.delete(id);
+  p.reject(Object.assign(new Error('Két không phản hồi'), { code: 'timeout' }));
+}
+
+function loadHistory() {
+  S.historyLoading = true; render();
+  sendCommand('get_log')
+    .catch(() => toast('Không tải được lịch sử (két không phản hồi)', 'err'))
+    .finally(() => { S.historyLoading = false; render(); });
+}
+
+// Đổi thông báo không dấu của firmware sang tiếng Việt có dấu cho dễ đọc
+const MSG_VI = {
+  'Da mo khoa': 'Đã mở khoá', 'Ket dang mo san': 'Két đang mở sẵn',
+  'Da khoa': 'Đã khoá', 'Ket da khoa san': 'Két đã khoá sẵn',
+  'Sai PIN': 'Sai PIN', 'Ket dang tam khoa do sai nhieu lan': 'Két đang tạm khoá do sai nhiều lần',
+  'Da tat bao dong': 'Đã tắt báo động', 'Khong co bao dong': 'Không có báo động nào',
+  'Hay quet the moi tai ket trong 15 giay': 'Hãy quẹt thẻ mới tại két trong 15 giây',
+  'Da them the': 'Đã thêm thẻ', 'The da co trong danh sach': 'Thẻ này đã có trong danh sách',
+  'Het thoi gian cho quet the': 'Hết thời gian chờ quẹt thẻ', 'Bo nho the da day': 'Bộ nhớ thẻ đã đầy (tối đa 10)',
+  'Ket dang ban them/xoa the': 'Két đang bận thêm/xoá thẻ', 'Da xoa the': 'Đã xoá thẻ',
+  'Khong tim thay the': 'Không tìm thấy thẻ', 'Da doi PIN': 'Đã đổi PIN',
+  'Lenh trung lap, bo qua': 'Lệnh bị trùng, két bỏ qua',
+  'Lenh het han hoac sai gio (lech qua 60s)': 'Lệnh bị từ chối vì lệch giờ quá 60 giây. Kiểm tra đồng hồ điện thoại/máy tính.',
+  'Gui lich su that bai': 'Két gửi lịch sử thất bại',
+};
+const vi = (m) => MSG_VI[m] || m || '';
+
+// ---------------------------------------------------------------------
+// 3.5 VẼ GIAO DIỆN
+// ---------------------------------------------------------------------
+const $ = (id) => document.getElementById(id);
+
+// Tạo phần tử HTML an toàn: dữ liệu từ MQTT luôn gán bằng textContent,
+// KHÔNG dùng innerHTML, để chuỗi lạ không chạy được thành mã.
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+const ICONS = {
+  lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/></svg>',
+  open: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7.5a4 4 0 0 1 7.6-1.7"/></svg>',
+  alarm: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3 2.5 20h19L12 3z"/><path d="M12 10v4.5M12 17.5v.01"/></svg>',
+  timer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg>',
+  unknown: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6M12 17v.01"/></svg>',
+};
+
+// Giờ Việt Nam. t = 0 nghĩa là ESP32 chưa lấy được giờ NTP.
+const fmtTime = (t) => t ? new Date(t * 1000).toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour12: false }) : 'chưa có giờ';
+const fmtDay = (t) => t ? new Date(t * 1000).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' }) : 'Chưa có giờ (ESP32 chưa đồng bộ NTP)';
+function ago(ms) {
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (s < 5) return 'vừa xong';
+  if (s < 60) return s + ' giây trước';
+  if (s < 3600) return Math.floor(s / 60) + ' phút trước';
+  return Math.floor(s / 3600) + ' giờ trước';
+}
+function lockoutLeft() {
+  const st = S.status;
+  if (!st || st.mode !== 'LOCKOUT' || st.lockout_s == null) return 0;
+  return Math.max(0, Math.ceil(st.lockout_s - (Date.now() - S.statusAt) / 1000));
+}
+
+// Từ status -> chọn màu, chữ, icon cho thẻ trạng thái lớn
+function statusView() {
+  const st = S.status;
+  if (!st) return { cls: 'unknown', icon: 'unknown', title: 'Chưa có dữ liệu', sub: S.broker === 'connected' ? 'Đang chờ két gửi trạng thái…' : 'Đang kết nối…' };
+  if (st.alarm) return { cls: 'alarm', icon: 'alarm', title: 'BÁO ĐỘNG', sub: 'Két bị xoay hoặc rung khi đang khoá!' };
+  if (st.mode === 'LOCKOUT') return { cls: 'lockout', icon: 'timer', title: 'Tạm khoá', sub: 'Sai ' + CONFIG.MAX_WRONG + ' lần. Còn ' + lockoutLeft() + ' giây' };
+  if (st.lock === 'UNLOCKED') {
+    const busy = ['MENU', 'NEW_PIN', 'CONFIRM_PIN', 'ADD_CARD', 'DEL_CARD', 'CONFIRM_CLEAR'].includes(st.mode);
+    return { cls: 'unlocked', icon: 'open', title: 'Đang mở', sub: busy ? 'Có người đang dùng menu tại két' : 'Tự khoá sau 30 giây nếu không ai thao tác' };
+  }
+  const sub = st.mode === 'WAIT_PIN' ? 'Có người vừa quẹt thẻ, đang nhập PIN tại két'
+            : st.wrong > 0 ? 'Đã sai ' + st.wrong + '/' + CONFIG.MAX_WRONG + ' lần' : 'Chờ quẹt thẻ tại két';
+  return { cls: 'locked', icon: 'lock', title: 'Đang khoá', sub };
+}
+
+function render() {
+  const st = S.status;
+  const canCmd = S.broker === 'connected' && S.online === true && !!st;
+  $('title').textContent = 'Két sắt ' + CONFIG.DEVICE_ID;
+
+  // --- 2 đèn trên cùng ---
+  const b = { connecting: ['warn', 'Đang nối…'], connected: ['ok', 'Broker'], disconnected: ['bad', 'Mất broker'], autherror: ['bad', 'Sai tài khoản'] }[S.broker];
+  $('dotBroker').className = 'dot ' + b[0]; $('txtBroker').textContent = b[1];
+  const sOk = S.broker === 'connected' && S.online;
+  $('dotSafe').className = 'dot ' + (S.broker !== 'connected' || S.online === null ? '' : sOk ? 'ok' : 'bad');
+  $('txtSafe').textContent = S.online === null || S.broker !== 'connected' ? 'Két: ?' : S.online ? 'Két online' : 'Két offline';
+
+  // --- Băng thông báo ---
+  const bn = $('banners'); bn.replaceChildren();
+  if (st && st.alarm) {
+    const d = el('div', 'banner alarm');
+    const t = el('div'); t.append(el('b', null, '⚠️ Két đang báo động!'), el('span', null, 'Két bị tác động khi đang khoá.'));
+    const btn = el('button', 'btn small', 'Tắt còi'); btn.onclick = flowStopAlarm; btn.disabled = !canCmd;
+    d.append(t, btn); bn.append(d);
+  }
+  if (!S.netOnline) bn.append(el('div', 'banner warn', '📶 Thiết bị đang mất Internet. Web sẽ tự kết nối lại khi có mạng.'));
+  else if (S.broker === 'autherror') bn.append(el('div', 'banner warn', '🔑 Broker từ chối tài khoản. Kiểm tra USER/PASS trong CONFIG.'));
+  else if (S.broker === 'connecting') bn.append(el('div', 'banner warn', '⏳ Đang kết nối tới broker…'));
+  else if (S.broker === 'disconnected') bn.append(el('div', 'banner warn', '🔌 Mất kết nối broker, đang thử lại…'));
+  else if (S.online === false) bn.append(el('div', 'banner off', '💤 Két đang offline (mất điện hoặc mất WiFi). Trạng thái bên dưới là lần cuối két gửi lên.'));
+
+  // --- Thẻ trạng thái ---
+  const v = statusView();
+  $('statusBox').className = 'status ' + v.cls + (S.online === false ? ' stale' : '');
+  $('statusIcon').innerHTML = ICONS[v.icon];          // icon là chuỗi cố định của mình, không phải dữ liệu ngoài
+  $('statusTitle').textContent = v.title;
+  $('statusSub').textContent = v.sub;
+  $('statusMeta').textContent = st ? 'Cập nhật ' + ago(S.statusAt) + (S.online === false ? ' · két offline' : '') : '';
+
+  // --- Nút Mở / Khoá ---
+  const locked = st && st.lock === 'LOCKED';
+  $('btnUnlock').disabled = !canCmd || !locked || st.mode === 'LOCKOUT';
+  $('btnLock').disabled = !canCmd || !st || locked || S.busy.lock;
+  $('btnLock').textContent = S.busy.lock ? 'Đang khoá…' : 'Khoá';
+  $('actionHint').textContent =
+    !canCmd ? (S.broker !== 'connected' ? 'Chưa kết nối được broker nên chưa điều khiển được.' : 'Két offline, chưa thể điều khiển.')
+    : st.mode === 'LOCKOUT' ? 'Két đang tạm khoá, chưa nhận lệnh mở.'
+    : locked ? 'Mở từ xa cần nhập PIN của két.' : 'Hãy chắc cửa két đã đóng trước khi bấm Khoá.';
+
+  // --- Lịch sử ---
+  renderLogs($('recentList'), S.logs.slice(0, 3), false);
+  renderChips();
+  const shown = S.logs.filter(x => S.filter === 'all' || logKind(x.m) === S.filter || (S.filter === 'unlock' && logKind(x.m) === 'lock'));
+  renderLogs($('logList'), shown, true);
+  $('btnRefresh').disabled = S.broker !== 'connected' || S.historyLoading;
+  $('btnRefresh').textContent = S.historyLoading ? 'Đang tải…' : '↻ Tải lại';
+  S.logs.forEach(x => delete x.fresh);
+
+  // --- Thẻ RFID ---
+  $('cardCount').textContent = '(' + S.cards.length + '/10)';
+  const cl = $('cardList'); cl.replaceChildren();
+  if (!S.cards.length) cl.append(el('div', 'empty', 'Chưa có thẻ nào. Khi chưa có thẻ, két cho mở chỉ bằng PIN.'));
+  S.cards.forEach(uid => {
+    const row = el('div', 'card-item');
+    row.append(el('span', null, '💳'), el('span', 'uid', uid));
+    const del = el('button', 'btn small secondary', 'Xoá'); del.disabled = !canCmd;
+    del.onclick = () => flowDelCard(uid);
+    row.append(del); cl.append(row);
+  });
+  $('btnAddCard').disabled = !canCmd || S.cards.length >= 10;
+  $('btnChangePin').disabled = !canCmd;
+
+  // --- Thông tin kết nối ---
+  const kv = $('connInfo'); kv.replaceChildren();
+  [['Chế độ', CONFIG.DEMO ? 'DEMO (két giả lập)' : 'Thật (HiveMQ)'], ['Broker', CONFIG.DEMO ? '(giả lập)' : CONFIG.HOST + ':' + CONFIG.PORT],
+   ['Tài khoản', CONFIG.USER], ['Mã két', CONFIG.DEVICE_ID], ['Topic', T + '#']]
+    .forEach(([k, val]) => kv.append(el('dt', null, k), el('dd', null, val)));
+}
+
+// Phân loại 1 dòng log để chọn icon + bộ lọc (dựa vào chữ firmware ghi)
+function logKind(m) {
+  const u = m.toUpperCase();
+  if (u.includes('CANH BAO') || u.includes('BAO DONG')) return 'alarm';
+  if (u.startsWith('SAI') || u.includes('TAM KHOA')) return 'wrong';
+  if (u.includes('MO KHOA')) return 'unlock';
+  if (u.startsWith('KHOA')) return 'lock';
+  if (u.includes('THE') || u.includes('PIN')) return 'card';
+  return 'info';
+}
+const KIND_ICON = { unlock: '🔓', lock: '🔒', wrong: '❌', alarm: '🚨', card: '💳', info: 'ℹ️' };
+const FILTERS = [['all', 'Tất cả'], ['unlock', 'Mở / Khoá'], ['wrong', 'Sai & tạm khoá'], ['alarm', 'Báo động'], ['card', 'Thẻ & PIN']];
+
+function renderChips() {
+  const c = $('chips');
+  if (!c.childElementCount) FILTERS.forEach(([k, label]) => {
+    const b = el('button', 'chip', label); b.dataset.k = k;
+    b.onclick = () => { S.filter = k; render(); };
+    c.append(b);
+  });
+  [...c.children].forEach(b => b.classList.toggle('on', b.dataset.k === S.filter));
+}
+
+function renderLogs(box, list, groupByDay) {
+  box.replaceChildren();
+  if (!list.length) { box.append(el('div', 'empty', S.historyLoading ? 'Đang tải lịch sử…' : 'Chưa có sự kiện nào.')); return; }
+  let lastDay = null;
+  list.forEach(x => {
+    if (groupByDay) {
+      const d = fmtDay(x.t);
+      if (d !== lastDay) { box.append(el('div', 'log-day', d)); lastDay = d; }
+    }
+    const k = logKind(x.m);
+    const row = el('div', 'log-item k-' + k + (x.fresh ? ' new-flash' : ''));
+    row.append(el('div', 'log-badge', KIND_ICON[k]), el('div', 'log-text', x.m), el('div', 'log-time', fmtTime(x.t)));
+    box.append(row);
+  });
+}
+
+function toast(text, type) {
+  const t = el('div', 'toast ' + (type || ''), text);
+  $('toasts').append(t);
+  setTimeout(() => t.remove(), 3500);
+}
+
+// Báo động khi trang đang mở: rung điện thoại + nhấp nháy tiêu đề tab
+let lastAlarmBuzz = 0;
+function alertUser() {
+  if (Date.now() - lastAlarmBuzz < 5000) return;
+  lastAlarmBuzz = Date.now();
+  if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]);
+}
+setInterval(() => {
+  const alarm = S.status && S.status.alarm;
+  document.title = alarm && Math.floor(Date.now() / 1000) % 2 ? '🚨 BÁO ĐỘNG!' : 'Két sắt ' + CONFIG.DEVICE_ID;
+}, 1000);
+
+// ---------------------------------------------------------------------
+// 3.6 HỘP THOẠI: nhập PIN, xác nhận
+// ---------------------------------------------------------------------
+let modal = null;   // Hộp thoại đang mở (chỉ 1 cái 1 lúc)
+
+function openSheet(title, desc) {
+  closeSheet();
+  if (document.activeElement) document.activeElement.blur();   // Bỏ focus khỏi nút vừa bấm
+  const ov = el('div', 'overlay');
+  const sh = el('div', 'sheet');
+  const head = el('div', 'sheet-head');
+  const x = el('button', 'close-x', '✕'); x.setAttribute('aria-label', 'Đóng');
+  head.append(el('h3', null, title), x);
+  sh.append(head);
+  if (desc) sh.append(el('p', 'sheet-desc', desc));
+  const body = el('div'); sh.append(body);
+  ov.append(sh); document.body.append(ov);
+  modal = { ov, body, onKey: null, closed: false };
+  const m = modal;
+  x.onclick = closeSheet;
+  ov.addEventListener('click', e => { if (e.target === ov) closeSheet(); });
+  return m;
+}
+function closeSheet() {
+  if (!modal) return;
+  modal.closed = true;
+  modal.ov.remove();
+  modal = null;
+}
+document.addEventListener('keydown', e => {
+  if (!modal) return;
+  if (e.key === 'Escape') return closeSheet();
+  // Chặn hành vi mặc định: nếu không, Enter sẽ "bấm" luôn nút đang được focus ở phía sau hộp thoại
+  if (e.key === 'Enter' || e.key === ' ') e.preventDefault();
+  if (modal.onKey) modal.onKey(e);
+});
+
+// Hộp xác nhận Có/Không, trả về Promise<true/false>
+function confirmBox(title, desc, okText, danger) {
+  return new Promise(resolve => {
+    const m = openSheet(title, desc);
+    const row = el('div', 'actions');
+    const no = el('button', 'btn secondary', 'Huỷ');
+    const yes = el('button', 'btn ' + (danger ? 'danger' : 'primary'), okText);
+    no.onclick = () => { closeSheet(); resolve(false); };
+    yes.onclick = () => { closeSheet(); resolve(true); };
+    row.append(no, yes); m.body.append(row);
+  });
+}
+
+/* Luồng nhập PIN dùng chung cho: mở khoá, tắt còi, thêm thẻ, xoá thẻ, đổi PIN.
+   steps : các bước nhập, vd ['Nhập PIN'] hoặc ['PIN hiện tại','PIN mới','Nhập lại PIN mới']
+   validate(values) : trả về chuỗi lỗi nếu sai, hoặc '' nếu được gửi
+   send(values, onProgress) : gửi lệnh, trả về Promise<ack>  */
+function pinFlow({ title, desc, steps, validate, send }) {
+  const m = openSheet(title, desc);
+  const values = [];
+  let step = 0, buf = '', state = 'input';
+
+  const label = el('div', 'step-label');
+  const dots = el('div', 'pin-dots');
+  const msg = el('div', 'pin-msg');
+  const pad = el('div', 'pad');
+  const view = el('div');                 // Vùng chờ / kết quả
+  m.body.append(label, dots, msg, pad, view);
+
+  // Bàn phím: 1..9, ⌫, 0, ✓
+  ['1','2','3','4','5','6','7','8','9','⌫','0','✓'].forEach(k => {
+    const b = el('button', k === '✓' ? 'ok-key' : '', k);
+    b.onclick = () => press(k);
+    pad.append(b);
+  });
+  m.onKey = (e) => {                       // Gõ bằng bàn phím máy tính cũng được
+    if (/^[0-9]$/.test(e.key)) press(e.key);
+    else if (e.key === 'Backspace') press('⌫');
+    else if (e.key === 'Enter') press('✓');
+  };
+
+  function draw() {
+    label.textContent = steps[step];
+    dots.replaceChildren();
+    for (let i = 0; i < Math.max(4, buf.length); i++) dots.append(el('i', i < buf.length ? 'on' : ''));
+    const inputMode = state === 'input';
+    [label, dots, msg, pad].forEach(e => e.hidden = !inputMode);
+    view.hidden = inputMode;
+    // Đang tạm khoá thì khoá bàn phím
+    const lo = lockoutLeft();
+    pad.querySelectorAll('button').forEach(b => b.disabled = lo > 0);
+    if (lo > 0 && inputMode) { msg.className = 'pin-msg err'; msg.textContent = 'Két đang tạm khoá, thử lại sau ' + lo + ' giây'; }
+  }
+  function setMsg(text, cls) { msg.className = 'pin-msg ' + (cls || 'info'); msg.textContent = text; }
+  function shake() { dots.classList.remove('shake'); void dots.offsetWidth; dots.classList.add('shake'); }
+
+  function press(k) {
+    if (state !== 'input' || lockoutLeft() > 0) return;
+    if (k === '⌫') buf = buf.slice(0, -1);
+    else if (k === '✓') return submitStep();
+    else if (buf.length < 8) buf += k;     // PIN tối đa 8 số
+    setMsg('');
+    draw();
+  }
+  function submitStep() {
+    if (buf.length < 4) { setMsg('PIN gồm 4 đến 8 chữ số', 'err'); shake(); return; }
+    values[step] = buf; buf = '';
+    if (step < steps.length - 1) { step++; setMsg(''); draw(); return; }
+    const err = validate ? validate(values) : '';
+    if (err) { setMsg(err, 'err'); step = 0; values.length = 0; shake(); draw(); return; }
+    go();
+  }
+
+  function showView(nodes) { view.replaceChildren(...nodes); }
+  function resultNodes(icon, h, p, btnText) {
+    const r = el('div', 'result');
+    r.append(el('div', 'big', icon), el('h4', null, h));
+    if (p) r.append(el('p', null, p));
+    const b = el('button', 'btn primary', btnText || 'Đóng'); b.style.width = '100%'; b.onclick = closeSheet;
+    r.append(b);
+    return [r];
+  }
+
+  async function go() {
+    state = 'waiting'; draw();
+    const w = el('div', 'result');
+    w.append(el('div', 'spinner'), el('h4', null, 'Đang chờ két xác nhận…'), el('p', null, 'Lệnh đã gửi. Web chỉ báo thành công khi két trả lời.'));
+    showView([w]);
+    let cdTimer = null;
+    try {
+      const ack = await send(values, (progress) => {   // add_card: bước "hãy quẹt thẻ"
+        let left = 15;
+        const r = el('div', 'result');
+        const cd = el('div', 'countdown', left + 's');
+        r.append(el('div', 'big', '💳'), el('h4', null, vi(progress.msg)), cd, el('p', null, 'Đưa thẻ mới lại gần đầu đọc RFID trên két.'));
+        showView([r]);
+        cdTimer = setInterval(() => { left = Math.max(0, left - 1); cd.textContent = left + 's'; }, 1000);
+      });
+      clearInterval(cdTimer);
+      if (m.closed) { toast(vi(ack.msg), ack.ok ? 'ok' : 'err'); return; }   // Người dùng đã đóng hộp thoại
+      if (ack.ok) {
+        showView(resultNodes('✅', vi(ack.msg) + (ack.uid ? ' ' + ack.uid : ''), '', 'Xong'));
+        setTimeout(() => { if (modal === m) closeSheet(); }, 1600);
+      } else if (ack.msg === 'Sai PIN') {
+        state = 'input'; step = 0; values.length = 0; draw(); shake();
+        // status (có số lần sai) thường đến ngay SAU ack, nên đợi 1 chút rồi mới đọc
+        setMsg('Sai PIN', 'err');
+        setTimeout(() => { if (state === 'input' && S.status && S.status.wrong) setMsg('Sai PIN · đã sai ' + S.status.wrong + '/' + CONFIG.MAX_WRONG + ' lần', 'err'); }, 600);
+      } else if (/tam khoa/i.test(ack.msg)) {
+        state = 'input'; step = 0; values.length = 0; draw();
+      } else {
+        showView(resultNodes('❌', 'Không thực hiện được', vi(ack.msg)));
+      }
+    } catch (e) {
+      clearInterval(cdTimer);
+      if (m.closed) { toast(e.message, 'err'); return; }
+      showView(resultNodes('⚠️', e.code === 'timeout' ? 'Két không phản hồi' : 'Chưa gửi được lệnh',
+        e.code === 'timeout' ? 'Quá thời gian chờ mà không có xác nhận. CHƯA chắc lệnh đã được thực hiện, hãy xem trạng thái ở trang chính.' : e.message));
+    }
+  }
+
+  // Vẽ lại mỗi giây để cập nhật đếm ngược tạm khoá
+  const tick = setInterval(() => { if (m.closed) return clearInterval(tick); if (state === 'input') draw(); }, 1000);
+  draw();
+}
+
+// ---------------------------------------------------------------------
+// 3.7 CÁC THAO TÁC (gắn vào nút)
+// ---------------------------------------------------------------------
+function flowUnlock() {
+  pinFlow({ title: 'Mở khoá từ xa', desc: 'Nhập PIN của két. Sai ' + CONFIG.MAX_WRONG + ' lần (tính chung với keypad) két sẽ tạm khoá 30 giây.',
+    steps: ['Nhập PIN'], send: (v) => sendCommand('unlock', { pin: v[0] }) });
+}
+function flowStopAlarm() {
+  pinFlow({ title: 'Tắt còi báo động', desc: 'Còi sẽ tắt nhưng két VẪN KHOÁ. Nếu két còn bị xoay, còi sẽ kêu lại.',
+    steps: ['Nhập PIN'], send: (v) => sendCommand('stop_alarm', { pin: v[0] }) });
+}
+function flowAddCard() {
+  pinFlow({ title: 'Thêm thẻ', desc: 'Sau khi nhập PIN, bạn có 15 giây để quẹt thẻ mới TẠI KÉT.',
+    steps: ['Nhập PIN'], send: (v, onProgress) => sendCommand('add_card', { pin: v[0] }, onProgress) });
+}
+function flowDelCard(uid) {
+  pinFlow({ title: 'Xoá thẻ', desc: 'Xoá thẻ ' + uid + ' khỏi danh sách. Thẻ này sẽ không mở được két nữa.',
+    steps: ['Nhập PIN để xác nhận'], send: (v) => sendCommand('del_card', { pin: v[0], uid }) });
+}
+function flowChangePin() {
+  pinFlow({ title: 'Đổi mã PIN', desc: 'PIN mới áp dụng cho cả keypad tại két.',
+    steps: ['PIN hiện tại', 'PIN mới', 'Nhập lại PIN mới'],
+    validate: (v) => v[1] !== v[2] ? 'Hai lần nhập PIN mới không khớp, làm lại từ đầu' : v[1] === v[0] ? 'PIN mới phải khác PIN cũ' : '',
+    send: (v) => sendCommand('change_pin', { pin: v[0], new_pin: v[1] }) });
+}
+async function flowLock() {
+  const ok = await confirmBox('Khoá két?', 'Hãy chắc cửa két ĐÃ ĐÓNG. Két không có cảm biến cửa, nếu cửa còn mở thì chốt sẽ thò ra và cửa không đóng lại được.', 'Khoá ngay');
+  if (!ok) return;
+  S.busy.lock = true; render();
+  try {
+    const ack = await sendCommand('lock');
+    toast(vi(ack.msg), ack.ok ? 'ok' : 'err');
+  } catch (e) {
+    toast(e.code === 'timeout' ? 'Két không phản hồi, chưa chắc đã khoá' : e.message, 'err');
+  } finally { S.busy.lock = false; render(); }
+}
+
+$('btnUnlock').onclick = flowUnlock;
+$('btnLock').onclick = flowLock;
+$('btnAddCard').onclick = flowAddCard;
+$('btnChangePin').onclick = flowChangePin;
+$('btnRefresh').onclick = loadHistory;
+
+// Chuyển tab (chỉ có tác dụng trên điện thoại)
+function showTab(name) {
+  ['home', 'history', 'manage'].forEach(t => $('tab-' + t).hidden = t !== name);
+  document.querySelectorAll('#tabbar button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
+  window.scrollTo(0, 0);
+}
+document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+document.querySelectorAll('[data-goto]').forEach(b => b.onclick = () => showTab(b.dataset.goto));
+
+window.addEventListener('online', () => { S.netOnline = true; render(); });
+window.addEventListener('offline', () => { S.netOnline = false; render(); });
+setInterval(render, 1000);   // Cập nhật "x giây trước", đếm ngược tạm khoá
+
+// ---------------------------------------------------------------------
+// 3.8 KÉT GIẢ LẬP (chỉ dùng khi CONFIG.DEMO = true)
+//     Đóng vai cả broker lẫn ESP32, cư xử theo đúng MO_TA_WEB.md, để thử
+//     giao diện mà không cần phần cứng. Khi chạy thật, phần này không dùng.
+// ---------------------------------------------------------------------
+function createFakeClient() {
+  const handlers = {}, retained = {}, subs = [];
+  let brokerUp = true;
+  const emit = (ev, ...a) => (handlers[ev] || []).forEach(f => f(...a));
+  const match = (filter, topic) => filter.endsWith('#') ? topic.startsWith(filter.slice(0, -1)) : filter === topic;
+
+  // "Broker": giữ tin retained, chuyển tin tới người đăng ký
+  function route(topic, payload, retain) {
+    if (retain) retained[topic] = payload;
+    if (!brokerUp) return;
+    if (subs.some(f => match(f, topic))) emit('message', topic, payload);
+    if (topic === T + 'cmd') safe.onCmd(payload);
+  }
+  const pub = (sub, obj, retain) => route(T + sub, typeof obj === 'string' ? obj : JSON.stringify(obj), retain);
+  const now = () => Math.floor(Date.now() / 1000);
+
+  // "ESP32"
+  const safe = {
+    pin: '1234', mode: 'LOCKED', alarm: false, wrong: 0, online: true,
+    cards: ['A1:B2:C3:D4', '04:5F:1A:22:9C:80:01'],
+    lockoutUntil: 0, lastActivity: Date.now(), addId: null, addUntil: 0, recent: [],
+    lockedSide() { return ['LOCKED', 'WAIT_PIN', 'LOCKOUT'].includes(this.mode); },
+    status() {
+      if (!this.online) return;
+      const o = { lock: this.lockedSide() ? 'LOCKED' : 'UNLOCKED', mode: this.mode, alarm: this.alarm, cards: this.cards.length, wrong: this.wrong, t: now() };
+      if (this.mode === 'LOCKOUT') o.lockout_s = Math.ceil((this.lockoutUntil - Date.now()) / 1000);
+      pub('status', o, true);
+    },
+    pubCards() { if (this.online) pub('cards', { cards: this.cards }, true); },
+    log(m) { history.push({ t: now(), m }); if (history.length > 100) history.shift(); if (this.online) pub('log', { t: now(), m }); },
+    ack(id, ok, msg, extra) { if (this.online) pub('ack', Object.assign({ id, ok, done: true, msg }, extra)); },
+    unlock(by) { this.mode = 'UNLOCKED'; this.wrong = 0; this.alarm = false; this.lastActivity = Date.now(); this.log('MO KHOA bang ' + by); this.status(); },
+    lock(by) { this.mode = 'LOCKED'; this.log('KHOA bang ' + by); this.status(); },
+    wrongAttempt(what) {
+      this.wrong++;
+      this.log('SAI ' + what + ' (' + this.wrong + '/' + CONFIG.MAX_WRONG + ')');
+      if (this.wrong >= CONFIG.MAX_WRONG) { this.wrong = 0; this.mode = 'LOCKOUT'; this.lockoutUntil = Date.now() + 30000; this.log('Tam khoa 30s'); }
+      this.status();
+    },
+    onCmd(json) {
+      if (!this.online) return;                         // Két mất điện -> không trả lời -> web hết giờ chờ
+      setTimeout(() => this.handle(json), 300 + Math.random() * 500);   // Giả độ trễ mạng
+    },
+    handle(json) {
+      let d; try { d = JSON.parse(json); } catch (e) { return; }
+      const { id, cmd, pin } = d;
+      if (!id) return;
+      if (this.recent.includes(id)) return this.ack(id, false, 'Lenh trung lap, bo qua');
+      this.recent = [id, ...this.recent].slice(0, 8);
+      if (Math.abs(now() - d.ts) > 60) return this.ack(id, false, 'Lenh het han hoac sai gio (lech qua 60s)');
+      this.lastActivity = Date.now();
+      if (cmd === 'get_log') return pub('history', { id, items: history });
+      if (cmd === 'get_status') { this.status(); this.pubCards(); return this.ack(id, true, 'OK'); }
+      if (cmd === 'lock') { if (this.lockedSide()) return this.ack(id, true, 'Ket da khoa san'); this.lock('web'); return this.ack(id, true, 'Da khoa'); }
+      if (!['unlock', 'stop_alarm', 'add_card', 'del_card', 'change_pin'].includes(cmd)) return this.ack(id, false, 'Lenh khong hop le: ' + cmd);
+      if (this.mode === 'LOCKOUT') return this.ack(id, false, 'Ket dang tam khoa do sai nhieu lan');
+      if (pin !== this.pin) { if (this.lockedSide()) this.wrongAttempt('PIN tu web'); else this.log('SAI PIN tu web'); return this.ack(id, false, 'Sai PIN'); }
+      if (cmd === 'unlock') { if (!this.lockedSide()) return this.ack(id, true, 'Ket dang mo san'); this.unlock('web'); return this.ack(id, true, 'Da mo khoa'); }
+      if (cmd === 'stop_alarm') { if (!this.alarm) return this.ack(id, true, 'Khong co bao dong'); this.alarm = false; this.log('Tat bao dong (web)'); this.status(); return this.ack(id, true, 'Da tat bao dong'); }
+      if (cmd === 'add_card') {
+        if (this.cards.length >= 10) return this.ack(id, false, 'Bo nho the da day');
+        if (this.addId) return this.ack(id, false, 'Ket dang ban them/xoa the');
+        this.addId = id; this.addUntil = Date.now() + 15000;
+        return pub('ack', { id, ok: true, done: false, msg: 'Hay quet the moi tai ket trong 15 giay' });
+      }
+      if (cmd === 'del_card') {
+        const uid = String(d.uid || '').toUpperCase(), i = this.cards.indexOf(uid);
+        if (i < 0) return this.ack(id, false, 'Khong tim thay the', { uid });
+        this.cards.splice(i, 1); this.log('Xoa the ' + uid + ' (web)'); this.pubCards(); this.status();
+        return this.ack(id, true, 'Da xoa the', { uid });
+      }
+      if (cmd === 'change_pin') {
+        if (!/^\d{4,8}$/.test(d.new_pin || '')) return this.ack(id, false, 'PIN moi phai gom 4-8 chu so');
+        this.pin = d.new_pin; this.log('Doi ma PIN (web)'); return this.ack(id, true, 'Da doi PIN');
+      }
+    },
+    tick() {
+      if (!this.online) return;
+      if (this.mode === 'LOCKOUT' && Date.now() >= this.lockoutUntil) { this.mode = 'LOCKED'; this.log('Het tam khoa'); this.status(); }
+      if (this.mode === 'UNLOCKED' && Date.now() - this.lastActivity > 30000) this.lock('tu dong');
+      if (this.addId && Date.now() > this.addUntil) { this.ack(this.addId, false, 'Het thoi gian cho quet the'); this.addId = null; }
+    },
+  };
+
+  // Lịch sử giả của 2 ngày trước
+  const history = [];
+  const base = now() - 2 * 86400;
+  [[0, 'Khoi dong xong'], [600, 'MO KHOA bang the A1:B2:C3:D4 + PIN'], [660, 'KHOA bang tu dong'],
+   [40000, 'SAI ma PIN (1/5)'], [40030, 'MO KHOA bang the A1:B2:C3:D4 + PIN'], [40100, 'KHOA bang keypad'],
+   [90000, 'CANH BAO: ket bi tac dong!'], [90040, 'Tat bao dong'], [150000, 'MO KHOA bang web'], [150200, 'KHOA bang web']]
+    .forEach(([dt, m]) => history.push({ t: base + dt, m }));
+
+  setInterval(() => safe.tick(), 500);
+
+  // Nút của bảng giả lập
+  window.demo = {
+    localUnlock() { if (!safe.online) return toast('Két đang tắt nguồn'); if (safe.mode === 'LOCKOUT') return toast('Két đang tạm khoá'); safe.unlock('the A1:B2:C3:D4 + PIN'); },
+    localWrong() { if (!safe.online || !safe.lockedSide() || safe.mode === 'LOCKOUT') return toast('Chỉ thử được khi két đang khoá'); safe.wrongAttempt('ma PIN'); },
+    shake() { if (!safe.online || !safe.lockedSide()) return toast('Chỉ báo động khi két đang khoá'); if (!safe.alarm) { safe.alarm = true; safe.log('CANH BAO: ket bi tac dong!'); safe.status(); } },
+    scanNew() {
+      if (!safe.addId) return toast('Két không ở chế độ chờ thêm thẻ');
+      const uid = Array.from({ length: 4 }, () => Math.floor(Math.random() * 256).toString(16).toUpperCase().padStart(2, '0')).join(':');
+      safe.cards.push(uid); safe.log('Them the ' + uid + ' (web)'); safe.pubCards(); safe.status();
+      safe.ack(safe.addId, true, 'Da them the', { uid }); safe.addId = null;
+    },
+    power() {
+      safe.online = !safe.online;
+      $('demoPower').textContent = safe.online ? 'Rút điện két' : 'Cắm điện két';
+      if (!safe.online) { route(T + 'online', 'offline', true); }    // Broker tự gửi LWT
+      else { safe.mode = 'LOCKED'; safe.alarm = false; safe.addId = null; pub('online', 'online', true); safe.status(); safe.pubCards(); safe.log('Khoi dong xong'); }
+    },
+    broker() {
+      brokerUp = !brokerUp;
+      if (!brokerUp) emit('offline');
+      else { emit('reconnect'); setTimeout(() => emit('connect'), 800); }
+    },
+  };
+  document.querySelectorAll('[data-demo]').forEach(b => b.onclick = () => window.demo[b.dataset.demo]());
+  $('demoPanel').hidden = false;
+
+  // Trạng thái retained ban đầu (như thể ESP32 đã gửi từ trước)
+  pub('online', 'online', true); safe.status(); safe.pubCards();
+
+  const fake = {
+    on(ev, cb) { (handlers[ev] = handlers[ev] || []).push(cb); return fake; },
+    subscribe(filter) {
+      subs.push(filter);
+      setTimeout(() => { if (brokerUp) for (const t in retained) if (match(filter, t)) emit('message', t, retained[t]); }, 100);
+    },
+    publish(topic, payload, opts) { setTimeout(() => route(topic, payload, opts && opts.retain), 50); },
+    end() {},
+  };
+  setTimeout(() => emit('connect'), 700);   // Giả lập thời gian kết nối
+  return fake;
+}
+
+// ---------------------------------------------------------------------
+// BẮT ĐẦU
+// ---------------------------------------------------------------------
+render();
+connect();
+</script>
+</body>
+</html>
