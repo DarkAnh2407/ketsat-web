@@ -606,7 +606,7 @@ function statusView() {
   if (st.mode === 'LOCKOUT') return { cls: 'lockout', icon: 'timer', title: 'Tạm khoá', sub: 'Sai ' + CONFIG.MAX_WRONG + ' lần. Còn ' + lockoutLeft() + ' giây' };
   if (st.lock === 'UNLOCKED') {
     const busy = ['MENU', 'NEW_PIN', 'CONFIRM_PIN', 'ADD_CARD', 'DEL_CARD', 'CONFIRM_CLEAR'].includes(st.mode);
-    return { cls: 'unlocked', icon: 'open', title: 'Đang mở', sub: busy ? 'Có người đang dùng menu tại két' : 'Tự khoá sau 30 giây nếu không ai thao tác' };
+    return { cls: 'unlocked', icon: 'open', title: 'Đang mở', sub: busy ? 'Có người đang dùng menu tại két' : 'Két sẽ mở cho tới khi có lệnh khoá (web, phím D, hoặc quẹt thẻ)' };
   }
   const sub = st.mode === 'WAIT_PIN' ? 'Có người vừa quẹt thẻ, đang nhập PIN tại két'
             : st.wrong > 0 ? 'Đã sai ' + st.wrong + '/' + CONFIG.MAX_WRONG + ' lần' : 'Chờ quẹt thẻ tại két';
@@ -1071,7 +1071,6 @@ function createFakeClient() {
       // Heartbeat 30s giống firmware
       if (!this.lastHb || Date.now() - this.lastHb > 30000) { this.lastHb = Date.now(); pub('online', 'online', true); this.status(); this.pubCards(); }
       if (this.mode === 'LOCKOUT' && Date.now() >= this.lockoutUntil) { this.mode = 'LOCKED'; this.log('Het tam khoa'); this.status(); }
-      if (this.mode === 'UNLOCKED' && Date.now() - this.lastActivity > 30000) this.lock('tu dong');
       if (this.addId && Date.now() > this.addUntil) { this.ack(this.addId, false, 'Het thoi gian cho quet the'); this.addId = null; }
     },
   };
@@ -1079,7 +1078,7 @@ function createFakeClient() {
   // Lịch sử giả của 2 ngày trước
   const history = [];
   const base = now() - 2 * 86400;
-  [[0, 'Khoi dong xong'], [600, 'MO KHOA bang the A1:B2:C3:D4 + PIN'], [660, 'KHOA bang tu dong'],
+  [[0, 'Khoi dong xong'], [600, 'MO KHOA bang the A1:B2:C3:D4 + PIN'], [660, 'KHOA bang keypad'],
    [40000, 'SAI ma PIN (1/5)'], [40030, 'MO KHOA bang the A1:B2:C3:D4 + PIN'], [40100, 'KHOA bang keypad'],
    [90000, 'CANH BAO: ket bi tac dong!'], [90040, 'Tat bao dong'], [150000, 'MO KHOA bang web'], [150200, 'KHOA bang web']]
     .forEach(([dt, m]) => history.push({ t: base + dt, m }));
