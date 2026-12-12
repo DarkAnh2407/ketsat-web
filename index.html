@@ -65,6 +65,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .dot.ok { background: #22c55e; }
 .dot.warn { background: #f59e0b; animation: blink 1s infinite; }
 .dot.bad { background: var(--red); }
+.dot.demo { background: #f59e0b; }   /* vàng: kết nối giả lập */
 @keyframes blink { 50% { opacity: .3; } }
 
 /* ---------- Băng thông báo (báo động, mất kết nối...) ---------- */
@@ -78,6 +79,8 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .banner.alarm .btn { background: #fff; color: var(--red); margin-left: auto; flex: none; }
 .banner.warn { background: #fff7db; color: #8a5a00; }
 .banner.off { background: var(--gray-bg); color: #374151; }
+.banner.demo-banner { background: #fef3c7; color: #92400e; border: 1px dashed #f59e0b; display: block; }
+.banner.demo-banner a { color: #92400e; font-weight: 700; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 6px rgba(220,38,38,.18); } }
 
 /* ---------- Bố cục chính ---------- */
@@ -348,7 +351,7 @@ main { padding: 12px 16px 96px; display: grid; gap: 16px; max-width: 1100px; mar
 // ⚠️ Mật khẩu ghi cứng ở đây ai mở "View source" (Ctrl+U) cũng đọc được.
 //    Hãy dùng TÀI KHOẢN RIÊNG cho web (khác tài khoản của ESP32) trên HiveMQ.
 const CONFIG = {
-  DEMO: true,                          // true = chạy với két giả lập, false = nối HiveMQ thật
+  DEMO: false,                         // false = nối HiveMQ thật. Muốn xem thử với két giả lập: thêm ?demo=1 vào cuối link
   HOST: 'xxxxxxxx.s1.eu.hivemq.cloud', // Cluster URL của bạn
   PORT: 8884,                          // Cổng WebSocket có TLS của HiveMQ Cloud
   USER: 'web_ketsat',
@@ -358,15 +361,21 @@ const CONFIG = {
   ADD_CARD_EXTRA_MS: 17000,            // add_card: sau ack đầu, chờ thêm để quẹt thẻ
   MAX_WRONG: 5,
 };
-const T = 'ketsat/' + CONFIG.DEVICE_ID + '/';   // Tiền tố topic, vd "ketsat/01/"
+const T = 'ketsat/' + CONFIG.DEVICE_ID + '/';
+// Chế độ DEMO bật khi CONFIG.DEMO = true HOẶC link có "?demo=1", vd .../ketsat-web/?demo=1
+const DEMO = CONFIG.DEMO || new URLSearchParams(location.search).has('demo');
+// HOST vẫn là chữ mẫu "xxxxxxxx..." nghĩa là bạn chưa điền thông tin HiveMQ
+const CONFIGURED = !CONFIG.HOST.startsWith('xxxx');
+const SAFE_WAIT_MS = 5000;   // Nối broker xong 5s mà không có tin "online" retained -> két chưa từng kết nối   // Tiền tố topic, vd "ketsat/01/"
 
 // ---------------------------------------------------------------------
 // 3.2 TRẠNG THÁI - mọi thứ web đang biết, gom vào 1 object
 //     Nguyên tắc: nhận tin -> sửa S -> gọi render() vẽ lại.
 // ---------------------------------------------------------------------
 const S = {
-  broker: 'connecting',   // connecting | connected | disconnected | autherror
+  broker: 'connecting',   // connecting | connected | disconnected | autherror | noconfig | nolib
   online: null,           // null = chưa biết, true/false theo topic online
+  safeNever: false,       // true = broker không có tin "online" nào -> ESP32 chưa kết nối lần nào
   status: null,           // JSON của topic status
   statusAt: 0,            // Lúc web NHẬN status (dùng để đếm ngược lockout)
   cards: [],
@@ -382,8 +391,11 @@ const pending = new Map();         // Các lệnh đang chờ ack: id -> {resolv
 // ---------------------------------------------------------------------
 // 3.3 KẾT NỐI MQTT
 // ---------------------------------------------------------------------
+let safeWaitTimer = null;
 function connect() {
-  if (CONFIG.DEMO) {
+  if (!DEMO && !CONFIGURED) { S.broker = 'noconfig'; return render(); }        // Chưa điền HOST/USER/PASS
+  if (!DEMO && typeof mqtt === 'undefined') { S.broker = 'nolib'; return render(); } // Không tải được mqtt.js
+  if (DEMO) {
     client = createFakeClient();   // Két giả lập ở mục 3.8, có "giao diện" giống hệt mqtt.js
   } else {
     client = mqtt.connect('wss://' + CONFIG.HOST + ':' + CONFIG.PORT + '/mqtt', {
@@ -398,6 +410,11 @@ function connect() {
 
   client.on('connect', () => {
     S.broker = 'connected';
+    // Vừa (kết nối lại) thì CHƯA biết két ra sao: chờ broker gửi tin retained của topic online.
+    // Không có tin nào sau 5s nghĩa là ESP32 chưa từng kết nối tới broker này.
+    S.online = null; S.safeNever = false;
+    clearTimeout(safeWaitTimer);
+    safeWaitTimer = setTimeout(() => { if (S.online === null) { S.safeNever = true; render(); } }, SAFE_WAIT_MS);
     // "#" = mọi topic con: status, cards, online, log, history, ack (và cả cmd do chính web gửi)
     client.subscribe(T + '#', { qos: 0 });
     render();
@@ -567,7 +584,9 @@ function lockoutLeft() {
 // Từ status -> chọn màu, chữ, icon cho thẻ trạng thái lớn
 function statusView() {
   const st = S.status;
-  if (!st) return { cls: 'unknown', icon: 'unknown', title: 'Chưa có dữ liệu', sub: S.broker === 'connected' ? 'Đang chờ két gửi trạng thái…' : 'Đang kết nối…' };
+  if (!st) return { cls: 'unknown', icon: 'unknown', title: 'Chưa có dữ liệu',
+    sub: S.broker === 'noconfig' ? 'Web chưa được cấu hình broker' : S.broker !== 'connected' ? 'Web chưa kết nối được broker'
+       : S.safeNever ? 'Két chưa từng gửi trạng thái lên broker' : 'Đang chờ két gửi trạng thái…' };
   if (st.alarm) return { cls: 'alarm', icon: 'alarm', title: 'BÁO ĐỘNG', sub: 'Két bị xoay hoặc rung khi đang khoá!' };
   if (st.mode === 'LOCKOUT') return { cls: 'lockout', icon: 'timer', title: 'Tạm khoá', sub: 'Sai ' + CONFIG.MAX_WRONG + ' lần. Còn ' + lockoutLeft() + ' giây' };
   if (st.lock === 'UNLOCKED') {
@@ -585,11 +604,19 @@ function render() {
   $('title').textContent = 'Két sắt ' + CONFIG.DEVICE_ID;
 
   // --- 2 đèn trên cùng ---
-  const b = { connecting: ['warn', 'Đang nối…'], connected: ['ok', 'Broker'], disconnected: ['bad', 'Mất broker'], autherror: ['bad', 'Sai tài khoản'] }[S.broker];
-  $('dotBroker').className = 'dot ' + b[0]; $('txtBroker').textContent = b[1];
-  const sOk = S.broker === 'connected' && S.online;
-  $('dotSafe').className = 'dot ' + (S.broker !== 'connected' || S.online === null ? '' : sOk ? 'ok' : 'bad');
-  $('txtSafe').textContent = S.online === null || S.broker !== 'connected' ? 'Két: ?' : S.online ? 'Két online' : 'Két offline';
+  // Đèn Broker: lấy từ sự kiện của mqtt.js (connect / offline / error...)
+  const b = { connecting: ['warn', 'Đang nối broker…'], connected: ['ok', 'Broker đã nối'], disconnected: ['bad', 'Mất broker'],
+              autherror: ['bad', 'Sai tài khoản'], noconfig: ['', 'Chưa cấu hình'], nolib: ['bad', 'Lỗi tải mqtt.js'] }[S.broker];
+  // Đèn Két: CHỈ tin topic online. Web mất broker thì không biết két ra sao -> "?"
+  let sc;
+  if (S.broker !== 'connected') sc = ['', 'Két: ?'];
+  else if (S.online === true) sc = ['ok', 'Két online'];
+  else if (S.online === false) sc = ['bad', 'Két offline'];
+  else if (S.safeNever) sc = ['bad', 'Két chưa kết nối'];
+  else sc = ['warn', 'Đang hỏi két…'];
+  if (DEMO && S.broker === 'connected') { b[1] = 'Broker giả lập'; if (S.online === true) sc[1] = 'Két giả lập'; }
+  $('dotBroker').className = 'dot ' + (DEMO && b[0] === 'ok' ? 'demo' : b[0]); $('txtBroker').textContent = b[1];
+  $('dotSafe').className = 'dot ' + (DEMO && sc[0] === 'ok' ? 'demo' : sc[0]); $('txtSafe').textContent = sc[1];
 
   // --- Băng thông báo ---
   const bn = $('banners'); bn.replaceChildren();
@@ -599,11 +626,20 @@ function render() {
     const btn = el('button', 'btn small', 'Tắt còi'); btn.onclick = flowStopAlarm; btn.disabled = !canCmd;
     d.append(t, btn); bn.append(d);
   }
-  if (!S.netOnline) bn.append(el('div', 'banner warn', '📶 Thiết bị đang mất Internet. Web sẽ tự kết nối lại khi có mạng.'));
+  if (DEMO) {
+    const d = el('div', 'banner demo-banner');
+    d.append(el('span', null, '🧪 Đang chạy DEMO với két giả lập, CHƯA kết nối két thật. '));
+    const a = el('a', null, 'Về chế độ thật'); a.href = location.pathname; d.append(a);
+    bn.append(d);
+  }
+  if (S.broker === 'noconfig') bn.append(el('div', 'banner warn', '⚙️ Chưa điền thông tin HiveMQ (HOST, USER, PASS) trong CONFIG nên web chưa kết nối gì cả. Muốn xem thử giao diện, thêm ?demo=1 vào cuối link.'));
+  else if (S.broker === 'nolib') bn.append(el('div', 'banner warn', '📦 Không tải được thư viện mqtt.js (cần Internet để tải từ unpkg.com). Tải lại trang.'));
+  else if (!S.netOnline) bn.append(el('div', 'banner warn', '📶 Thiết bị đang mất Internet. Web sẽ tự kết nối lại khi có mạng.'));
   else if (S.broker === 'autherror') bn.append(el('div', 'banner warn', '🔑 Broker từ chối tài khoản. Kiểm tra USER/PASS trong CONFIG.'));
   else if (S.broker === 'connecting') bn.append(el('div', 'banner warn', '⏳ Đang kết nối tới broker…'));
   else if (S.broker === 'disconnected') bn.append(el('div', 'banner warn', '🔌 Mất kết nối broker, đang thử lại…'));
   else if (S.online === false) bn.append(el('div', 'banner off', '💤 Két đang offline (mất điện hoặc mất WiFi). Trạng thái bên dưới là lần cuối két gửi lên.'));
+  else if (S.safeNever) bn.append(el('div', 'banner off', '🔎 Đã nối broker nhưng chưa thấy ESP32 kết nối lần nào. Kiểm tra két đã nạp firmware có WiFi/MQTT, và MQTT_HOST, DEVICE_ID trong secrets.h trùng với CONFIG của web.'));
 
   // --- Thẻ trạng thái ---
   const v = statusView();
@@ -648,7 +684,7 @@ function render() {
 
   // --- Thông tin kết nối ---
   const kv = $('connInfo'); kv.replaceChildren();
-  [['Chế độ', CONFIG.DEMO ? 'DEMO (két giả lập)' : 'Thật (HiveMQ)'], ['Broker', CONFIG.DEMO ? '(giả lập)' : CONFIG.HOST + ':' + CONFIG.PORT],
+  [['Chế độ', DEMO ? 'DEMO (két giả lập)' : 'Thật (HiveMQ)'], ['Broker', DEMO ? '(giả lập)' : CONFIGURED ? CONFIG.HOST + ':' + CONFIG.PORT : '(chưa cấu hình)'],
    ['Tài khoản', CONFIG.USER], ['Mã két', CONFIG.DEVICE_ID], ['Topic', T + '#']]
     .forEach(([k, val]) => kv.append(el('dt', null, k), el('dd', null, val)));
 }
@@ -930,7 +966,7 @@ window.addEventListener('offline', () => { S.netOnline = false; render(); });
 setInterval(render, 1000);   // Cập nhật "x giây trước", đếm ngược tạm khoá
 
 // ---------------------------------------------------------------------
-// 3.8 KÉT GIẢ LẬP (chỉ dùng khi CONFIG.DEMO = true)
+// 3.8 KÉT GIẢ LẬP (chỉ dùng khi DEMO: CONFIG.DEMO = true hoặc link có ?demo=1)
 //     Đóng vai cả broker lẫn ESP32, cư xử theo đúng MO_TA_WEB.md, để thử
 //     giao diện mà không cần phần cứng. Khi chạy thật, phần này không dùng.
 // ---------------------------------------------------------------------
