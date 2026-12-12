@@ -365,12 +365,15 @@ const CONFIG = {
   ADD_CARD_EXTRA_MS: 17000,            // add_card: sau ack đầu, chờ thêm để quẹt thẻ
   MAX_WRONG: 5,
 };
-const T = CONFIG.TOPIC;   // Tiền tố topic, vd "ketsat/01/" 
+const T = CONFIG.TOPIC;   // Tiền tố topic, vd "ketsat-8yhmef47qglh/01/"
 // Chế độ DEMO bật khi CONFIG.DEMO = true HOẶC link có "?demo=1", vd .../ketsat-web/?demo=1
 const DEMO = CONFIG.DEMO || new URLSearchParams(location.search).has('demo');
 // HOST vẫn là chữ mẫu "xxxxxxxx..." nghĩa là bạn chưa điền thông tin broker
 const CONFIGURED = !CONFIG.HOST.startsWith('xxxx');
-const SAFE_WAIT_MS = 5000;   // Nối broker xong 5s mà không có tin "online" retained -> két chưa từng kết nối   // Tiền tố topic, vd "ketsat/01/"
+// Không dựa hẳn vào tin RETAINED (broker công cộng có thể không giữ lại). Firmware cứ 30s
+// gửi lại online + status + cards (heartbeat), nên web tự suy ra két online/offline:
+const SAFE_WAIT_MS = 35000;  // Nối broker 35s mà không nghe thấy két lần nào -> "két chưa kết nối"
+const SAFE_STALE_MS = 75000; // Đang online mà 75s không có tin nào từ két -> coi là offline
 
 // ---------------------------------------------------------------------
 // 3.2 TRẠNG THÁI - mọi thứ web đang biết, gom vào 1 object
@@ -378,7 +381,8 @@ const SAFE_WAIT_MS = 5000;   // Nối broker xong 5s mà không có tin "online"
 // ---------------------------------------------------------------------
 const S = {
   broker: 'connecting',   // connecting | connected | disconnected | autherror | noconfig | nolib
-  online: null,           // null = chưa biết, true/false theo topic online
+  online: null,           // null = chưa biết, true/false theo topic online / heartbeat
+  lastSeen: 0,            // Lúc web nhận tin (không retained) gần nhất từ két
   safeNever: false,       // true = broker không có tin "online" nào -> ESP32 chưa kết nối lần nào
   status: null,           // JSON của topic status
   statusAt: 0,            // Lúc web NHẬN status (dùng để đếm ngược lockout)
@@ -423,6 +427,8 @@ function connect() {
     // "#" = mọi topic con: status, cards, online, log, history, ack (và cả cmd do chính web gửi)
     client.subscribe(T + '#', { qos: 0 });
     render();
+    // Chủ động hỏi két ngay, không chờ tin retained: két trả lời = két đang online
+    sendCommand('get_status').catch(() => {});
     loadHistory();               // Mỗi lần (kết nối lại) đều xin lịch sử mới
   });
   client.on('reconnect', () => { if (S.broker !== 'autherror') { S.broker = 'connecting'; render(); } });
@@ -441,15 +447,19 @@ function connect() {
 }
 
 // Mỗi tin nhắn đến đều đi qua hàm này
-function onMessage(topic, payload) {
+function onMessage(topic, payload, packet) {
   const sub = topic.slice(T.length);   // "ketsat/01/status" -> "status"
   const text = payload.toString();     // mqtt.js trả về dạng bytes, đổi sang chuỗi
   if (sub === 'cmd') return;           // Lệnh do chính web gửi, bỏ qua
+  const retained = !!(packet && packet.retain);   // Tin cũ broker giữ lại, không chứng minh két đang sống
 
   if (sub === 'online') {              // Chuỗi thường, không phải JSON
     S.online = (text === 'online');
+    if (S.online) S.lastSeen = Date.now();
     return render();
   }
+  // Mọi tin MỚI (không retained) từ két đều chứng tỏ két đang online
+  if (!retained) { S.online = true; S.lastSeen = Date.now(); S.safeNever = false; }
 
   let data;
   try { data = JSON.parse(text); }
@@ -968,7 +978,12 @@ document.querySelectorAll('[data-goto]').forEach(b => b.onclick = () => showTab(
 
 window.addEventListener('online', () => { S.netOnline = true; render(); });
 window.addEventListener('offline', () => { S.netOnline = false; render(); });
-setInterval(render, 1000);   // Cập nhật "x giây trước", đếm ngược tạm khoá
+setInterval(() => {
+  // Két đang online mà quá lâu không có tin nào (heartbeat 30s) -> coi là offline,
+  // phòng khi tin LWT "offline" (cũng là retained) không về tới web
+  if (S.online === true && S.lastSeen && Date.now() - S.lastSeen > SAFE_STALE_MS) S.online = false;
+  render();                  // Cập nhật "x giây trước", đếm ngược tạm khoá
+}, 1000);
 
 // ---------------------------------------------------------------------
 // 3.8 KÉT GIẢ LẬP (chỉ dùng khi DEMO: CONFIG.DEMO = true hoặc link có ?demo=1)
@@ -1053,6 +1068,8 @@ function createFakeClient() {
     },
     tick() {
       if (!this.online) return;
+      // Heartbeat 30s giống firmware
+      if (!this.lastHb || Date.now() - this.lastHb > 30000) { this.lastHb = Date.now(); pub('online', 'online', true); this.status(); this.pubCards(); }
       if (this.mode === 'LOCKOUT' && Date.now() >= this.lockoutUntil) { this.mode = 'LOCKED'; this.log('Het tam khoa'); this.status(); }
       if (this.mode === 'UNLOCKED' && Date.now() - this.lastActivity > 30000) this.lock('tu dong');
       if (this.addId && Date.now() > this.addUntil) { this.ack(this.addId, false, 'Het thoi gian cho quet the'); this.addId = null; }
