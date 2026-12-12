@@ -256,8 +256,8 @@ main { padding: 12px 16px 96px; display: grid; gap: 16px; max-width: 1100px; mar
 <header class="topbar">
   <h1 id="title">Két sắt</h1>
   <div class="pills">
-    <!-- Đèn 1: web có nối được tới broker HiveMQ không -->
-    <span class="pill" title="Kết nối giữa web và broker HiveMQ"><i class="dot" id="dotBroker"></i><span id="txtBroker">Broker</span></span>
+    <!-- Đèn 1: web có nối được tới broker không -->
+    <span class="pill" title="Kết nối giữa web và broker MQTT"><i class="dot" id="dotBroker"></i><span id="txtBroker">Broker</span></span>
     <!-- Đèn 2: ESP32 trong két có đang online không (topic online / LWT) -->
     <span class="pill" title="ESP32 trong két online hay offline"><i class="dot" id="dotSafe"></i><span id="txtSafe">Két</span></span>
   </div>
@@ -348,23 +348,27 @@ main { padding: 12px 16px 96px; display: grid; gap: 16px; max-width: 1100px; mar
 // ---------------------------------------------------------------------
 // 3.1 CẤU HÌNH - chỉ cần sửa ở đây
 // ---------------------------------------------------------------------
-// ⚠️ Mật khẩu ghi cứng ở đây ai mở "View source" (Ctrl+U) cũng đọc được.
-//    Hãy dùng TÀI KHOẢN RIÊNG cho web (khác tài khoản của ESP32) trên HiveMQ.
+// Đang dùng broker CÔNG CỘNG broker.emqx.io: không cần tài khoản, nhưng
+// ⚠️ AI CŨNG ĐỌC ĐƯỢC mọi tin trên broker này (kể cả PIN trong lệnh mở khoá).
+//    Chỉ dùng để chạy thử/demo. Trang này lại public trên GitHub nên TOPIC
+//    bên dưới cũng công khai. Sau này chuyển sang broker có mật khẩu thì chỉ
+//    cần sửa HOST, PORT, USER, PASS.
 const CONFIG = {
-  DEMO: false,                         // false = nối HiveMQ thật. Muốn xem thử với két giả lập: thêm ?demo=1 vào cuối link
-  HOST: 'xxxxxxxx.s1.eu.hivemq.cloud', // Cluster URL của bạn
-  PORT: 8884,                          // Cổng WebSocket có TLS của HiveMQ Cloud
-  USER: 'web_ketsat',
-  PASS: 'doi_mat_khau_nay',
-  DEVICE_ID: '01',                     // Phải trùng DEVICE_ID trong secrets.h
+  DEMO: false,                         // false = nối broker thật. Muốn xem thử với két giả lập: thêm ?demo=1 vào cuối link
+  HOST: 'broker.emqx.io',              // Broker công cộng của EMQX
+  PORT: 8084,                          // Cổng WebSocket có TLS (wss) của broker.emqx.io
+  USER: '',                            // Broker công cộng: để trống
+  PASS: '',
+  TOPIC: 'ketsat-8yhmef47qglh/01/',               // Tiền tố topic, PHẢI trùng với firmware (secrets.h)
+  DEVICE_ID: '01',                     // Chỉ để hiển thị tên két
   ACK_TIMEOUT_MS: 10000,               // Quá 10s không có ack -> báo két không phản hồi
   ADD_CARD_EXTRA_MS: 17000,            // add_card: sau ack đầu, chờ thêm để quẹt thẻ
   MAX_WRONG: 5,
 };
-const T = 'ketsat/' + CONFIG.DEVICE_ID + '/';
+const T = CONFIG.TOPIC;   // Tiền tố topic, vd "ketsat/01/" 
 // Chế độ DEMO bật khi CONFIG.DEMO = true HOẶC link có "?demo=1", vd .../ketsat-web/?demo=1
 const DEMO = CONFIG.DEMO || new URLSearchParams(location.search).has('demo');
-// HOST vẫn là chữ mẫu "xxxxxxxx..." nghĩa là bạn chưa điền thông tin HiveMQ
+// HOST vẫn là chữ mẫu "xxxxxxxx..." nghĩa là bạn chưa điền thông tin broker
 const CONFIGURED = !CONFIG.HOST.startsWith('xxxx');
 const SAFE_WAIT_MS = 5000;   // Nối broker xong 5s mà không có tin "online" retained -> két chưa từng kết nối   // Tiền tố topic, vd "ketsat/01/"
 
@@ -399,8 +403,9 @@ function connect() {
     client = createFakeClient();   // Két giả lập ở mục 3.8, có "giao diện" giống hệt mqtt.js
   } else {
     client = mqtt.connect('wss://' + CONFIG.HOST + ':' + CONFIG.PORT + '/mqtt', {
-      username: CONFIG.USER,
-      password: CONFIG.PASS,
+      // Chỉ gửi username/password khi có điền (broker công cộng thì để trống)
+      username: CONFIG.USER || undefined,
+      password: CONFIG.PASS || undefined,
       clientId: 'web-' + Math.random().toString(16).slice(2, 10),  // Mỗi tab 1 id khác nhau
       clean: true,
       reconnectPeriod: 4000,     // Mất kết nối thì 4s thử lại 1 lần
@@ -632,14 +637,14 @@ function render() {
     const a = el('a', null, 'Về chế độ thật'); a.href = location.pathname; d.append(a);
     bn.append(d);
   }
-  if (S.broker === 'noconfig') bn.append(el('div', 'banner warn', '⚙️ Chưa điền thông tin HiveMQ (HOST, USER, PASS) trong CONFIG nên web chưa kết nối gì cả. Muốn xem thử giao diện, thêm ?demo=1 vào cuối link.'));
+  if (S.broker === 'noconfig') bn.append(el('div', 'banner warn', '⚙️ Chưa điền thông tin broker (HOST, PORT, TOPIC) trong CONFIG nên web chưa kết nối gì cả. Muốn xem thử giao diện, thêm ?demo=1 vào cuối link.'));
   else if (S.broker === 'nolib') bn.append(el('div', 'banner warn', '📦 Không tải được thư viện mqtt.js (cần Internet để tải từ unpkg.com). Tải lại trang.'));
   else if (!S.netOnline) bn.append(el('div', 'banner warn', '📶 Thiết bị đang mất Internet. Web sẽ tự kết nối lại khi có mạng.'));
   else if (S.broker === 'autherror') bn.append(el('div', 'banner warn', '🔑 Broker từ chối tài khoản. Kiểm tra USER/PASS trong CONFIG.'));
   else if (S.broker === 'connecting') bn.append(el('div', 'banner warn', '⏳ Đang kết nối tới broker…'));
   else if (S.broker === 'disconnected') bn.append(el('div', 'banner warn', '🔌 Mất kết nối broker, đang thử lại…'));
   else if (S.online === false) bn.append(el('div', 'banner off', '💤 Két đang offline (mất điện hoặc mất WiFi). Trạng thái bên dưới là lần cuối két gửi lên.'));
-  else if (S.safeNever) bn.append(el('div', 'banner off', '🔎 Đã nối broker nhưng chưa thấy ESP32 kết nối lần nào. Kiểm tra két đã nạp firmware có WiFi/MQTT, và MQTT_HOST, DEVICE_ID trong secrets.h trùng với CONFIG của web.'));
+  else if (S.safeNever) bn.append(el('div', 'banner off', '🔎 Đã nối broker nhưng chưa thấy ESP32 kết nối lần nào. Kiểm tra két đã nạp firmware có WiFi/MQTT, và MQTT_HOST cùng tiền tố topic trong secrets.h trùng với CONFIG của web (' + T + ').'));
 
   // --- Thẻ trạng thái ---
   const v = statusView();
@@ -684,8 +689,8 @@ function render() {
 
   // --- Thông tin kết nối ---
   const kv = $('connInfo'); kv.replaceChildren();
-  [['Chế độ', DEMO ? 'DEMO (két giả lập)' : 'Thật (HiveMQ)'], ['Broker', DEMO ? '(giả lập)' : CONFIGURED ? CONFIG.HOST + ':' + CONFIG.PORT : '(chưa cấu hình)'],
-   ['Tài khoản', CONFIG.USER], ['Mã két', CONFIG.DEVICE_ID], ['Topic', T + '#']]
+  [['Chế độ', DEMO ? 'DEMO (két giả lập)' : 'Thật'], ['Broker', DEMO ? '(giả lập)' : CONFIGURED ? CONFIG.HOST + ':' + CONFIG.PORT : '(chưa cấu hình)'],
+   ['Tài khoản', CONFIG.USER || '(không dùng)'], ['Mã két', CONFIG.DEVICE_ID], ['Topic', T + '#']]
     .forEach(([k, val]) => kv.append(el('dt', null, k), el('dd', null, val)));
 }
 
